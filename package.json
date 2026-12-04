@@ -7,10 +7,12 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "db:init": "node scripts/init-db.js"
+    "db:init": "node --env-file-if-exists=.env.local --env-file-if-exists=.env scripts/init-db.js"
   },
   "dependencies": {
     "@base-ui/react": "^1.5.0",
+    "@neon/config": "^1.14.16",
+    "@neon/env": "^2.1.19",
     "@vercel/analytics": "1.6.1",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",

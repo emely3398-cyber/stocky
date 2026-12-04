@@ -23,6 +23,26 @@ const money = (value) => new Intl.NumberFormat('es-GT', { style: 'currency', cur
 const statusFor = (product) => 
   product.stock === 0 ? 'Agotado' : product.stock <= product.min ? 'Stock bajo' : 'En stock'
 
+// Categories are stored as rows in PostgreSQL. Products point to them through
+// category_id; the name is only used for display and grouping in the UI.
+const FALLBACK_CATEGORIES = ['Periféricos', 'Monitores', 'Audio', 'Accesorios']
+
+function uniqueCategories(...lists) {
+  const byName = new Map()
+  for (const list of lists) {
+    for (const entry of list || []) {
+      const name = typeof entry === 'string' ? entry : entry?.name
+      if (!name) continue
+      const key = name.toLowerCase()
+      const id = typeof entry === 'string' ? null : entry?.id ?? null
+      const current = byName.get(key)
+      if (!current) byName.set(key, { id, name })
+      else if (current.id == null && id != null) byName.set(key, { id, name: current.name })
+    }
+  }
+  return [...byName.values()]
+}
+
 // Status component
 function Status({ product }) {
   const status = statusFor(product)
@@ -112,21 +132,46 @@ function Sidebar({ active, onNavigate, open, onClose, productCount }) {
 
 // Product modal component
 function ProductModal({ product, onClose, onSave, defaultMinimum, categories }) {
-  const [form, setForm] = useState(product || { 
-    name: '', 
-    sku: '', 
-    description: '', 
-    category: 'Periféricos', 
-    cost: '', 
-    price: '', 
-    stock: '0', 
-    min: defaultMinimum, 
-    image: '' 
+  const matchedCategoryId = product
+    ? categories.find(
+        (category) => category.name.toLowerCase() === String(product.category || '').toLowerCase()
+      )?.id
+    : null
+  const initialCategoryId = product
+    ? (product.categoryId ?? matchedCategoryId ?? '')
+    : (categories[0]?.id ?? '')
+
+  const [form, setForm] = useState({
+    ...(product || {
+      name: '',
+      sku: '',
+      description: '',
+      cost: '',
+      price: '',
+      stock: '0',
+      min: defaultMinimum,
+      image: '',
+    }),
+    categoryId: initialCategoryId,
   })
   const [error, setError] = useState('')
-  
+
+  const currentCategoryName =
+    form.categoryId === '' || form.categoryId == null
+      ? (form.category || '')
+      : categories.find((category) => String(category.id) === String(form.categoryId))?.name ||
+        form.category ||
+        ''
+  const categoryOptions =
+    currentCategoryName &&
+    !categories.some(
+      (category) => category.name.toLowerCase() === currentCategoryName.toLowerCase()
+    )
+      ? [{ id: form.categoryId ?? '', name: currentCategoryName }, ...categories]
+      : categories
+
   const update = (key, value) => setForm(current => ({ ...current, [key]: value }))
-  
+
   function submit(event) {
     event.preventDefault()
     if (!form.name.trim() || !form.sku.trim()) {
@@ -135,6 +180,14 @@ function ProductModal({ product, onClose, onSave, defaultMinimum, categories }) 
     if ([form.price, form.stock, form.min].some(value => value === '' || !Number.isFinite(Number(value)) || Number(value) < 0)) {
       return setError('Verifica que precio y existencias sean valores válidos.')
     }
+    const selectedCategory = categoryOptions.find(
+      (category) => String(category.id) === String(form.categoryId)
+    )
+    const selectedCategoryId =
+      selectedCategory?.id === '' || selectedCategory?.id == null
+        ? null
+        : Number(selectedCategory.id)
+
     onSave({
       ...form, 
       name: form.name.trim(), 
@@ -142,6 +195,8 @@ function ProductModal({ product, onClose, onSave, defaultMinimum, categories }) 
       price: Number(form.price), 
       stock: Number(form.stock), 
       min: Number(form.min), 
+      category: selectedCategory?.name || form.category || '',
+      categoryId: selectedCategoryId,
       id: product?.id || Date.now(), 
       icon: product?.icon || 'Package', 
       tone: product?.tone || 'violet' 
@@ -206,10 +261,11 @@ function ProductModal({ product, onClose, onSave, defaultMinimum, categories }) 
             <label>
               Categoría
               <select 
-                value={form.category} 
-                onChange={e => update('category', e.target.value)}
+                value={form.categoryId ?? ''} 
+                onChange={e => update('categoryId', e.target.value)}
               >
-                {categories.map(c => <option key={c}>{c}</option>)}
+                {categoryOptions.length === 0 && <option value="">Sin categorías</option>}
+                {categoryOptions.map(c => <option key={c.id ?? c.name} value={c.id ?? ''}>{c.name}</option>)}
               </select>
             </label>
             <label>
@@ -361,7 +417,8 @@ function ProductTable({ products, onEdit, onDelete, onAdjust }) {
 export default function InventoryApp() {
   const [products, setProducts] = useState([])
   const [movements, setMovements] = useState([])
-  const [categories, setCategories] = useState(['Periféricos', 'Monitores', 'Audio', 'Accesorios'])
+  const [categories, setCategories] = useState([])
+  const categoryNames = useMemo(() => categories.map((category) => category.name), [categories])
   const [active, setActive] = useState('Dashboard')
   const [mobileOpen, setMobileOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -389,12 +446,64 @@ export default function InventoryApp() {
         setLoading(true)
         setError(null)
         
-        // Load products
-        const productsResponse = await api.products.getAll()
-        setProducts(productsResponse.products || [])
-        
-        // Load movements (will be implemented separately)
-        setMovements([])
+        // Load products, real categories and movement history from PostgreSQL
+        const [productsResponse, storedCategories, movementsResponse] = await Promise.all([
+          api.products.getAll(),
+          api.categories.getAll().catch((categoriesError) => {
+            console.error('Error loading categories:', categoriesError)
+            return []
+          }),
+          api.movements.getAll({ limit: 500 }).catch((movementsError) => {
+            console.error('Error loading movements:', movementsError)
+            return { movements: [] }
+          }),
+        ])
+        const productList = productsResponse.products || []
+        let categoryList = uniqueCategories(storedCategories)
+
+        // A brand-new database has no categories yet, so seed the original
+        // defaults once to keep the product form usable.
+        if (categoryList.length === 0 && productList.length === 0) {
+          const seeded = await Promise.allSettled(
+            FALLBACK_CATEGORIES.map((name) => api.categories.create(name))
+          )
+          categoryList = uniqueCategories(
+            seeded
+              .filter((result) => result.status === 'fulfilled')
+              .map((result) => result.value)
+          )
+        }
+
+        // Make sure any category used by a legacy product also exists as a row.
+        const missingCategories = uniqueCategories(
+          productList.map((product) => ({ id: product.categoryId, name: product.category }))
+        ).filter(
+          (productCategory) =>
+            !categoryList.some(
+              (category) => category.name.toLowerCase() === productCategory.name.toLowerCase()
+            )
+        )
+        if (missingCategories.length > 0) {
+          const created = await Promise.allSettled(
+            missingCategories.map((category) => api.categories.create(category.name))
+          )
+          categoryList = uniqueCategories(
+            categoryList,
+            created
+              .filter((result) => result.status === 'fulfilled')
+              .map((result) => result.value)
+          )
+        }
+
+        setProducts(productList)
+        setCategories(
+          uniqueCategories(
+            categoryList,
+            productList.map((product) => ({ id: product.categoryId, name: product.category }))
+          )
+        )
+
+        setMovements(movementsResponse.movements || [])
         
         setLoading(false)
       } catch (err) {
@@ -464,6 +573,7 @@ export default function InventoryApp() {
       api.products.delete(product.id)
         .then(() => {
           setProducts(current => current.filter(p => p.id !== product.id))
+          setMovements(current => current.filter(m => Number(m.productId) !== Number(product.id)))
           notify('Producto eliminado del inventario')
         })
         .catch(err => {
@@ -477,16 +587,47 @@ export default function InventoryApp() {
     setModal({ mode: 'movement', movementType: amount > 0 ? 'in' : 'out', productId: id })
   }
 
-  function registerMovement(movementData) {
-    // This would be handled by the movements API
-    console.log('Movement registered:', movementData)
-    notify('Movimiento registrado')
+  async function registerMovement(movementData) {
+    try {
+      const product = movementData.product
+      const created = await api.movements.create({
+        productId: product.id,
+        type: movementData.type,
+        quantity: movementData.quantity,
+        date: movementData.date,
+        reason: movementData.reason,
+        supplier: movementData.supplier,
+        reference: movementData.reference,
+        responsible: movementData.responsible,
+        notes: movementData.notes,
+      })
+
+      const movement = {
+        ...created,
+        productName: product.name,
+        sku: product.sku,
+      }
+
+      setMovements(current => [movement, ...current])
+      setProducts(current =>
+        current.map(item =>
+          Number(item.id) === Number(product.id)
+            ? { ...item, stock: created.newStock }
+            : item
+        )
+      )
+      notify(movementData.type === 'in' ? 'Entrada registrada correctamente' : 'Salida registrada correctamente')
+      setModal(null)
+    } catch (err) {
+      console.error('Error registering movement:', err)
+      notify('Error al registrar movimiento: ' + err.message)
+    }
   }
 
   function exportReport() {
     // Generate CSV report from current data
     const rows = [['Categoría', 'Productos', 'Unidades', 'Valor del inventario (GTQ)'], 
-      ...categories.map(name => {
+      ...categoryNames.map(name => {
         const items = products.filter(product => product.category === name)
         return [name, items.length, items.reduce((sum, product) => sum + product.stock, 0), items.reduce((sum, product) => sum + product.price * product.stock, 0).toFixed(2)]
       })
@@ -503,7 +644,7 @@ export default function InventoryApp() {
   }
 
   const categoryColors = ['var(--cyan)', 'var(--purple)', 'var(--pink)', 'var(--blue)']
-  const counts = categories.map((name, index) => ({
+  const counts = categoryNames.map((name, index) => ({
     name, 
     count: products.filter(p => p.category === name).length, 
     color: categoryColors[index % categoryColors.length]
@@ -663,7 +804,7 @@ export default function InventoryApp() {
                   onChange={e => {setCategory(e.target.value);setPage(1)}}
                 >
                   <option>Todas las categorías</option>
-                  {categories.map(c => <option key={c}>{c}</option>)}
+                  {categories.map(c => <option key={c.id ?? c.name} value={c.name}>{c.name}</option>)}
                 </select>
                 <select 
                   aria-label="Filtrar por disponibilidad" 
@@ -721,12 +862,24 @@ export default function InventoryApp() {
 
           {active === 'Categorías' && (
             <CategoriesSection 
-              categories={categories} 
+              categories={categoryNames} 
               products={products} 
-              onOpenCategory={(categoryName) => setActive('Dashboard')}
-              onCreateCategory={(name) => {
-                setCategories([...categories, name])
-                return true
+              onOpenCategory={(categoryName) => {
+                setCategory(categoryName)
+                setPage(1)
+                setActive('Productos')
+              }}
+              onCreateCategory={async (name) => {
+                try {
+                  const created = await api.categories.create(name)
+                  setCategories(current => uniqueCategories(current, [created]))
+                  notify('Categoría creada correctamente')
+                  return true
+                } catch (err) {
+                  console.error('Error creating category:', err)
+                  notify(err.status === 400 ? 'Ya existe una categoría con ese nombre.' : 'No se pudo crear la categoría.')
+                  return false
+                }
               }}
             />
           )}
@@ -734,7 +887,7 @@ export default function InventoryApp() {
           {active === 'Reportes' && (
             <ReportsSection 
               products={products} 
-              categories={categories} 
+              categories={categoryNames} 
               currency="GTQ"
               showOutOfStock={settings.showOutOfStock}
               onExport={exportReport}

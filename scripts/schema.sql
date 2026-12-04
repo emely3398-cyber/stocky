@@ -1,15 +1,26 @@
 -- Database schema for Stockly Inventory Management
 -- Only table structure is defined here. No sample/fictitious data is inserted.
+-- This file is idempotent and safe to re-run on existing databases.
 
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 
--- Products table
+-- Categories table (created before products because products references it)
+CREATE TABLE IF NOT EXISTS categories (
+  id SERIAL PRIMARY KEY,
+  name VARCHAR(100) UNIQUE NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Products table.
+-- category_id is the only category field: products point to categories by id.
+-- The old text column is migrated below and removed, so category names are
+-- never duplicated inside products.
 CREATE TABLE IF NOT EXISTS products (
   id SERIAL PRIMARY KEY,
   sku VARCHAR(50) UNIQUE NOT NULL,
   name VARCHAR(255) NOT NULL,
   description TEXT,
-  category VARCHAR(100) NOT NULL,
+  category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL,
   price DECIMAL(10,2) NOT NULL DEFAULT 0,
   cost DECIMAL(10,2),
   stock INTEGER NOT NULL DEFAULT 0,
@@ -20,17 +31,90 @@ CREATE TABLE IF NOT EXISTS products (
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE INDEX IF NOT EXISTS idx_products_sku ON products(sku);
-CREATE INDEX IF NOT EXISTS idx_products_category ON products(category);
-CREATE INDEX IF NOT EXISTS idx_products_stock ON products(stock);
-CREATE INDEX IF NOT EXISTS idx_products_category_stock ON products(category, stock);
+-- This view referenced the old text column, so it must be dropped before the
+-- migration removes that column. It is recreated at the end of this file.
+DROP VIEW IF EXISTS product_summary;
 
--- Categories table
-CREATE TABLE IF NOT EXISTS categories (
-  id SERIAL PRIMARY KEY,
-  name VARCHAR(100) UNIQUE NOT NULL,
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
+-- Migration for databases created before category_id existed.
+ALTER TABLE products
+  ADD COLUMN IF NOT EXISTS category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL;
+
+-- Move any remaining category names from the legacy text column into the
+-- catalog, link the products and then remove the duplicated text column.
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1
+    FROM information_schema.columns
+    WHERE table_schema = current_schema()
+      AND table_name = 'products'
+      AND column_name = 'category'
+  ) THEN
+    INSERT INTO categories (name)
+    SELECT DISTINCT ON (lower(btrim(category))) btrim(category)
+    FROM products
+    WHERE category IS NOT NULL
+      AND btrim(category) <> ''
+    ORDER BY lower(btrim(category)), btrim(category)
+    ON CONFLICT DO NOTHING;
+
+    UPDATE products p
+    SET category_id = c.id
+    FROM categories c
+    WHERE p.category_id IS NULL
+      AND p.category IS NOT NULL
+      AND lower(btrim(p.category)) = lower(c.name);
+
+    ALTER TABLE products DROP COLUMN category;
+  END IF;
+END $$;
+
+-- Merge case-insensitive duplicate categories into the row with the most
+-- products (ties keep the lowest id). Safe to run on every deploy.
+DO $$
+DECLARE
+  grp RECORD;
+  keep_id INTEGER;
+BEGIN
+  FOR grp IN
+    SELECT lower(name) AS name_key
+    FROM categories
+    GROUP BY lower(name)
+    HAVING COUNT(*) > 1
+  LOOP
+    SELECT c.id
+    INTO keep_id
+    FROM categories c
+    LEFT JOIN products p ON p.category_id = c.id
+    WHERE lower(c.name) = grp.name_key
+    GROUP BY c.id
+    ORDER BY COUNT(p.id) DESC, c.id ASC
+    LIMIT 1;
+
+    UPDATE products
+    SET category_id = keep_id
+    WHERE category_id IN (
+      SELECT c.id
+      FROM categories c
+      WHERE lower(c.name) = grp.name_key AND c.id <> keep_id
+    );
+
+    DELETE FROM categories c
+    WHERE lower(c.name) = grp.name_key AND c.id <> keep_id;
+  END LOOP;
+END $$;
+
+-- Prevent future case-insensitive duplicates at the database level.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_categories_name_lower ON categories (lower(name));
+
+CREATE INDEX IF NOT EXISTS idx_products_sku ON products(sku);
+CREATE INDEX IF NOT EXISTS idx_products_category_id ON products(category_id);
+CREATE INDEX IF NOT EXISTS idx_products_stock ON products(stock);
+CREATE INDEX IF NOT EXISTS idx_products_category_id_stock ON products(category_id, stock);
+
+-- Remove indexes from the old text column if they survived the migration.
+DROP INDEX IF EXISTS idx_products_category;
+DROP INDEX IF EXISTS idx_products_category_stock;
 
 -- Movements table
 CREATE TABLE IF NOT EXISTS movements (
@@ -71,13 +155,13 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 
 -- Reporting views
-CREATE OR REPLACE VIEW product_summary AS
+CREATE VIEW product_summary AS
 SELECT
-  p.id, p.sku, p.name, p.description, p.category,
+  p.id, p.sku, p.name, p.description,
   p.price, p.cost, p.stock, p.min_stock, p.icon, p.tone,
-  p.created_at, p.updated_at, c.name as category_name
+  p.created_at, p.updated_at, c.name as category_name, p.category_id
 FROM products p
-LEFT JOIN categories c ON p.category = c.name;
+LEFT JOIN categories c ON p.category_id = c.id;
 
 CREATE OR REPLACE VIEW category_summary AS
 SELECT
@@ -86,7 +170,7 @@ SELECT
   COALESCE(SUM(p.stock), 0) as total_units,
   COALESCE(SUM(p.price * p.stock), 0) as total_value
 FROM categories c
-LEFT JOIN products p ON c.name = p.category
+LEFT JOIN products p ON p.category_id = c.id
 GROUP BY c.id, c.name;
 
 CREATE OR REPLACE VIEW movement_summary AS

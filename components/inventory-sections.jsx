@@ -44,12 +44,14 @@ export function CategoriesSection({ categories, products, onOpenCategory, onCrea
   const [categoryName, setCategoryName] = useState('')
   const [categoryError, setCategoryError] = useState('')
   const [creatingCategory, setCreatingCategory] = useState(false)
-  const submitCategory = event => {
+  const submitCategory = async event => {
     event.preventDefault()
     const name = categoryName.trim()
     if (!name) return setCategoryError('Escribe un nombre para la categoría.')
     if (categories.some(category => category.toLowerCase() === name.toLowerCase())) return setCategoryError('Ya existe una categoría con ese nombre.')
-    if (onCreateCategory(name)) { setCategoryName(''); setCategoryError(''); setCreatingCategory(false) }
+    const created = await onCreateCategory(name)
+    if (created) { setCategoryName(''); setCategoryError(''); setCreatingCategory(false) }
+    else setCategoryError('No se pudo crear la categoría. Revisa si ya existe.')
   }
   const summaries = categories.map((name, index) => {
     const items = products.filter(product => product.category === name)

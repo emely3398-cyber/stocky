@@ -19,7 +19,16 @@ export async function GET() {
       })
     }
     
-    return NextResponse.json(result.rows[0])
+    const row = result.rows[0]
+    return NextResponse.json({
+      businessName: row.business_name,
+      businessType: row.business_type,
+      timezone: row.timezone,
+      defaultMinimum: row.default_minimum,
+      showOutOfStock: row.show_out_of_stock,
+      lowStockAlerts: row.low_stock_alerts,
+      weeklySummary: row.weekly_summary,
+    })
   } catch (error) {
     console.error('Error fetching settings:', error)
     return NextResponse.json(
@@ -43,8 +52,8 @@ export async function PUT(request) {
     }
 
     const result = await query(
-      `INSERT INTO settings (business_name, business_type, timezone, default_minimum, show_out_of_stock, low_stock_alerts, weekly_summary)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
+      `INSERT INTO settings (id, business_name, business_type, timezone, default_minimum, show_out_of_stock, low_stock_alerts, weekly_summary)
+       VALUES (1, $1, $2, $3, $4, $5, $6, $7)
        ON CONFLICT (id) DO UPDATE SET
          business_name = $1,
          business_type = $2,
@@ -66,9 +75,18 @@ export async function PUT(request) {
       ]
     )
 
+    const row = result.rows[0]
     return NextResponse.json({
       success: true,
-      settings: result.rows[0],
+      settings: {
+        businessName: row.business_name,
+        businessType: row.business_type,
+        timezone: row.timezone,
+        defaultMinimum: row.default_minimum,
+        showOutOfStock: row.show_out_of_stock,
+        lowStockAlerts: row.low_stock_alerts,
+        weeklySummary: row.weekly_summary,
+      },
     })
   } catch (error) {
     console.error('Error updating settings:', error)

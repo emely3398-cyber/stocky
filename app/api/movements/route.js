@@ -118,7 +118,9 @@ export async function POST(request) {
       )
     }
 
-    if (!Number.isInteger(parseInt(body.quantity)) || parseInt(body.quantity) <= 0) {
+    const quantity = parseInt(body.quantity, 10)
+
+    if (!Number.isInteger(quantity) || quantity <= 0) {
       return NextResponse.json(
         { error: 'Quantity must be a positive integer' },
         { status: 400 }
@@ -137,18 +139,21 @@ export async function POST(request) {
       )
 
       if (productResult.rows.length === 0) {
-        throw new Error('Product not found')
+        throw Object.assign(new Error('Product not found'), { status: 400 })
       }
 
       const currentStock = productResult.rows[0].stock
 
       // Check if enough stock for outgoing movement
-      if (body.type === 'out' && body.quantity > currentStock) {
-        throw new Error(`Insufficient stock. Available: ${currentStock}, Requested: ${body.quantity}`)
+      if (body.type === 'out' && quantity > currentStock) {
+        throw Object.assign(
+          new Error(`Insufficient stock. Available: ${currentStock}, Requested: ${quantity}`),
+          { status: 400 }
+        )
       }
 
       // Calculate new stock
-      const newStock = currentStock + (body.type === 'in' ? body.quantity : -body.quantity)
+      const newStock = currentStock + (body.type === 'in' ? quantity : -quantity)
 
       // Update product stock
       await client.query(
@@ -162,7 +167,7 @@ export async function POST(request) {
         [
           body.productId,
           body.type,
-          body.quantity,
+          quantity,
           body.date,
           body.reason || (body.type === 'in' ? 'Entrada' : 'Otro motivo'),
           body.supplier || null,
@@ -190,9 +195,13 @@ export async function POST(request) {
     }
   } catch (error) {
     console.error('Error registering movement:', error)
+    const status = error.status || 500
     return NextResponse.json(
-      { error: 'Failed to register movement', details: error.message },
-      { status: 500 }
+      {
+        error: status === 400 ? error.message : 'Failed to register movement',
+        details: error.message,
+      },
+      { status }
     )
   }
 }

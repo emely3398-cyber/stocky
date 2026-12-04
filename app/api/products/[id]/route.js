@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { query } from '@/lib/db'
+import { resolveCategory } from '@/lib/categories'
 
 // PUT /api/products/:id - Update a product
 export async function PUT(request, { params }) {
@@ -31,20 +32,26 @@ export async function PUT(request, { params }) {
       )
     }
 
-    const { name, sku, description, category, price, cost, stock, min, icon, tone } = body
+    const { name, sku, description, category, categoryId, price, cost, stock, min, icon, tone } = body
+    const resolvedCategory = await resolveCategory({ categoryId, category })
 
     const result = await query(
-      `UPDATE products
-       SET name = $1, sku = $2, description = $3, category = $4,
-           price = $5, cost = $6, stock = $7, min_stock = $8,
-           icon = $9, tone = $10, updated_at = CURRENT_TIMESTAMP
-       WHERE id = $11
-       RETURNING *`,
+      `WITH updated AS (
+         UPDATE products
+         SET name = $1, sku = $2, description = $3, category_id = $4,
+             price = $5, cost = $6, stock = $7, min_stock = $8,
+             icon = $9, tone = $10, updated_at = CURRENT_TIMESTAMP
+         WHERE id = $11
+         RETURNING *
+       )
+       SELECT u.*, c.name AS category_name
+       FROM updated u
+       LEFT JOIN categories c ON u.category_id = c.id`,
       [
         name,
         sku,
         description || null,
-        category || 'Periféricos',
+        resolvedCategory.id,
         parseFloat(price) || 0,
         parseFloat(cost) || null,
         parseInt(stock) || 0,
@@ -63,7 +70,7 @@ export async function PUT(request, { params }) {
     console.error('Error updating product:', error)
     return NextResponse.json(
       { error: 'Failed to update product', details: error.message },
-      { status: 500 }
+      { status: error.status || 500 }
     )
   }
 }

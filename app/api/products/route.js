@@ -1,10 +1,12 @@
 import { NextResponse } from 'next/server'
-import { query, getClient } from '@/lib/db'
+import { query } from '@/lib/db'
+import { resolveCategory } from '@/lib/categories'
 
 // GET /api/products - List all products
 export async function GET(request) {
   try {
     const { searchParams } = new URL(request.url)
+    const categoryId = searchParams.get('categoryId')
     const category = searchParams.get('category')
     const search = searchParams.get('search')
     const sort = searchParams.get('sort')
@@ -12,29 +14,45 @@ export async function GET(request) {
     const limit = parseInt(searchParams.get('limit') || '10')
     const offset = (page - 1) * limit
 
-    // Build query
-    let queryText = 'SELECT * FROM products WHERE 1=1'
+    // Build query. category_id is the source of truth; the category name is
+    // only joined for display and backwards-compatible name filters.
+    let queryText = `
+      SELECT p.*, c.name AS category_name
+      FROM products p
+      LEFT JOIN categories c ON p.category_id = c.id
+      WHERE 1=1
+    `
     const params = []
 
-    if (category && category !== 'All categories') {
-      queryText += ' AND category = $1'
+    if (categoryId && categoryId !== 'all') {
+      const parsedCategoryId = parseInt(categoryId, 10)
+      if (!Number.isInteger(parsedCategoryId) || parsedCategoryId <= 0) {
+        return NextResponse.json(
+          { error: 'Category id must be a positive integer' },
+          { status: 400 }
+        )
+      }
+      queryText += ' AND p.category_id = $' + (params.length + 1)
+      params.push(parsedCategoryId)
+    } else if (category && category !== 'All categories' && category !== 'Todas las categorías') {
+      queryText += ' AND lower(c.name) = lower($' + (params.length + 1) + ')'
       params.push(category)
     }
 
     if (search) {
-      queryText += ' AND (name ILIKE $' + (params.length + 1) + ' OR sku ILIKE $' + (params.length + 1) + ')'
+      queryText += ' AND (p.name ILIKE $' + (params.length + 1) + ' OR p.sku ILIKE $' + (params.length + 1) + ')'
       params.push(`%${search}%`)
     }
 
     // Add sorting
     if (sort === 'price') {
-      queryText += ' ORDER BY price ASC'
+      queryText += ' ORDER BY p.price ASC'
     } else if (sort === 'name') {
-      queryText += ' ORDER BY name ASC'
+      queryText += ' ORDER BY p.name ASC'
     } else if (sort === 'stock') {
-      queryText += ' ORDER BY stock ASC'
+      queryText += ' ORDER BY p.stock ASC'
     } else {
-      queryText += ' ORDER BY id ASC'
+      queryText += ' ORDER BY p.id ASC'
     }
 
     queryText += ' LIMIT $' + (params.length + 1) + ' OFFSET $' + (params.length + 2)
@@ -43,16 +61,24 @@ export async function GET(request) {
     const result = await query(queryText, params)
 
     // Get total count
-    let countQueryText = 'SELECT COUNT(*) FROM products WHERE 1=1'
+    let countQueryText = `
+      SELECT COUNT(*)
+      FROM products p
+      LEFT JOIN categories c ON p.category_id = c.id
+      WHERE 1=1
+    `
     const countParams = []
 
-    if (category && category !== 'All categories') {
-      countQueryText += ' AND category = $1'
+    if (categoryId && categoryId !== 'all') {
+      countQueryText += ' AND p.category_id = $' + (countParams.length + 1)
+      countParams.push(parseInt(categoryId, 10))
+    } else if (category && category !== 'All categories' && category !== 'Todas las categorías') {
+      countQueryText += ' AND lower(c.name) = lower($' + (countParams.length + 1) + ')'
       countParams.push(category)
     }
 
     if (search) {
-      countQueryText += ' AND (name ILIKE $' + (countParams.length + 1) + ' OR sku ILIKE $' + (countParams.length + 1) + ')'
+      countQueryText += ' AND (p.name ILIKE $' + (countParams.length + 1) + ' OR p.sku ILIKE $' + (countParams.length + 1) + ')'
       countParams.push(`%${search}%`)
     }
 
@@ -106,17 +132,24 @@ export async function POST(request) {
     }
 
     // Set default values
-    const { name, sku, description, category, price, cost, stock, min, icon, tone } = body
+    const { name, sku, description, category, categoryId, price, cost, stock, min, icon, tone } = body
+
+    const resolvedCategory = await resolveCategory({ categoryId, category })
 
     const result = await query(
-      `INSERT INTO products (name, sku, description, category, price, cost, stock, min_stock, icon, tone)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-       RETURNING *`,
+      `WITH inserted AS (
+         INSERT INTO products (name, sku, description, category_id, price, cost, stock, min_stock, icon, tone)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+         RETURNING *
+       )
+       SELECT i.*, c.name AS category_name
+       FROM inserted i
+       LEFT JOIN categories c ON i.category_id = c.id`,
       [
         name,
         sku,
         description || null,
-        category || 'Periféricos',
+        resolvedCategory.id,
         parseFloat(price) || 0,
         parseFloat(cost) || null,
         parseInt(stock) || 0,
@@ -134,7 +167,7 @@ export async function POST(request) {
     console.error('Error creating product:', error)
     return NextResponse.json(
       { error: 'Failed to create product', details: error.message },
-      { status: 500 }
+      { status: error.status || 500 }
     )
   }
 }

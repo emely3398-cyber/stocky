@@ -20,15 +20,17 @@ export async function POST(request) {
   try {
     const body = await request.json()
 
-    if (!body.name) {
+    const name = typeof body.name === 'string' ? body.name.trim() : ''
+
+    if (!name) {
       return NextResponse.json(
         { error: 'Category name is required' },
         { status: 400 }
       )
     }
 
-    // Check if category already exists
-    const existing = await query('SELECT * FROM categories WHERE name = $1', [body.name])
+    // Check if category already exists (case-insensitive)
+    const existing = await query('SELECT * FROM categories WHERE LOWER(name) = LOWER($1)', [name])
     if (existing.rows.length > 0) {
       return NextResponse.json(
         { error: 'Category already exists' },
@@ -38,7 +40,7 @@ export async function POST(request) {
 
     const result = await query(
       'INSERT INTO categories (name) VALUES ($1) RETURNING *',
-      [body.name]
+      [name]
     )
 
     return NextResponse.json({
