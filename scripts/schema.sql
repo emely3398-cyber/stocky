@@ -25,6 +25,25 @@ CREATE TABLE IF NOT EXISTS users (
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_lower ON users (lower(email));
 
+-- Defense in depth: the database rejects any value that is not a bcrypt hash.
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'users_password_hash_bcrypt'
+      AND conrelid = 'users'::regclass
+  ) THEN
+    ALTER TABLE users
+      ADD CONSTRAINT users_password_hash_bcrypt
+      CHECK (
+        password_hash LIKE '$2a$%'
+        OR password_hash LIKE '$2b$%'
+        OR password_hash LIKE '$2y$%'
+      );
+  END IF;
+END $$;
+
 -- Server-side sessions. Only a SHA-256 hash of the cookie token is stored.
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY,
