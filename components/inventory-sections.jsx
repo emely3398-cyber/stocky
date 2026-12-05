@@ -40,7 +40,7 @@ export function SettingsSection({ settings, onSettingsChange, onSave }) {
   </div>
 }
 
-export function CategoriesSection({ categories, products, onOpenCategory, onCreateCategory }) {
+export function CategoriesSection({ categories, products, onOpenCategory, onCreateCategory, canManage = true }) {
   const [categoryName, setCategoryName] = useState('')
   const [categoryError, setCategoryError] = useState('')
   const [creatingCategory, setCreatingCategory] = useState(false)
@@ -66,8 +66,8 @@ export function CategoriesSection({ categories, products, onOpenCategory, onCrea
       <article className="panel overview-stat"><span className="overview-stat-icon purple"><Boxes size={17}/></span><span>Unidades en inventario</span><strong>{products.reduce((sum, product) => sum + product.stock, 0)}</strong><small>Valor al precio de venta: {formatCurrency(totalValue)}</small></article>
     </section>
     <section className="panel section-panel">
-      <div className="panel-heading"><div><h2>Organización del catálogo</h2><p>Explora la composición y el estado de cada categoría.</p></div><button className="button-primary" type="button" onClick={() => { setCreatingCategory(value => !value); setCategoryError('') }}><Plus size={16}/> Nueva categoría</button></div>
-      {creatingCategory && <form className="category-create-form" onSubmit={submitCategory}><label htmlFor="new-category-name">Nombre de la categoría</label><div><input id="new-category-name" autoFocus maxLength={40} value={categoryName} onChange={event => { setCategoryName(event.target.value); setCategoryError('') }} placeholder="Ej. Papelería" aria-describedby={categoryError ? 'category-create-error' : undefined} aria-invalid={Boolean(categoryError)} /><button className="button-primary" type="submit">Crear categoría</button><button className="button-quiet" type="button" onClick={() => { setCreatingCategory(false); setCategoryName(''); setCategoryError('') }}>Cancelar</button></div>{categoryError && <small id="category-create-error" role="alert">{categoryError}</small>}</form>}
+      <div className="panel-heading"><div><h2>Organización del catálogo</h2><p>Explora la composición y el estado de cada categoría.</p></div>{canManage && <button className="button-primary" type="button" onClick={() => { setCreatingCategory(value => !value); setCategoryError('') }}><Plus size={16}/> Nueva categoría</button>}</div>
+      {canManage && creatingCategory && <form className="category-create-form" onSubmit={submitCategory}><label htmlFor="new-category-name">Nombre de la categoría</label><div><input id="new-category-name" autoFocus maxLength={40} value={categoryName} onChange={event => { setCategoryName(event.target.value); setCategoryError('') }} placeholder="Ej. Papelería" aria-describedby={categoryError ? 'category-create-error' : undefined} aria-invalid={Boolean(categoryError)} /><button className="button-primary" type="submit">Crear categoría</button><button className="button-quiet" type="button" onClick={() => { setCreatingCategory(false); setCategoryName(''); setCategoryError('') }}>Cancelar</button></div>{categoryError && <small id="category-create-error" role="alert">{categoryError}</small>}</form>}
       <div className="category-cards-grid">{summaries.map(category => <article className={`category-card tone-${category.tone}`} key={category.name}>
         <div className="category-card-top"><span className="category-symbol"><Tag size={17}/></span><span className="category-product-count">{category.count} {category.count === 1 ? 'producto' : 'productos'}</span></div>
         <h3>{category.name}</h3>

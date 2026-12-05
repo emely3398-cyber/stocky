@@ -1,10 +1,12 @@
 import { NextResponse } from 'next/server'
 import { query } from '@/lib/db'
 import { resolveCategory } from '@/lib/categories'
+import { AuthError, requireAdmin } from '@/lib/auth'
 
 // PUT /api/products/:id - Update a product
 export async function PUT(request, { params }) {
   try {
+    await requireAdmin()
     const { id } = await params
     const body = await request.json()
 
@@ -67,6 +69,9 @@ export async function PUT(request, { params }) {
       product: result.rows[0],
     })
   } catch (error) {
+    if (error instanceof AuthError) {
+      return NextResponse.json({ error: error.message }, { status: error.status })
+    }
     console.error('Error updating product:', error)
     return NextResponse.json(
       { error: 'Failed to update product', details: error.message },
@@ -78,6 +83,7 @@ export async function PUT(request, { params }) {
 // DELETE /api/products/:id - Delete a product
 export async function DELETE(request, { params }) {
   try {
+    await requireAdmin()
     const { id } = await params
 
     // Check if product exists
@@ -97,6 +103,9 @@ export async function DELETE(request, { params }) {
       product: result.rows[0],
     })
   } catch (error) {
+    if (error instanceof AuthError) {
+      return NextResponse.json({ error: error.message }, { status: error.status })
+    }
     console.error('Error deleting product:', error)
     return NextResponse.json(
       { error: 'Failed to delete product', details: error.message },

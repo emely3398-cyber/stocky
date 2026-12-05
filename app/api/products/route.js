@@ -1,10 +1,12 @@
 import { NextResponse } from 'next/server'
 import { query } from '@/lib/db'
 import { resolveCategory } from '@/lib/categories'
+import { AuthError, requireAdmin, requireUser } from '@/lib/auth'
 
 // GET /api/products - List all products
 export async function GET(request) {
   try {
+    await requireUser()
     const { searchParams } = new URL(request.url)
     const categoryId = searchParams.get('categoryId')
     const category = searchParams.get('category')
@@ -95,6 +97,9 @@ export async function GET(request) {
       },
     })
   } catch (error) {
+    if (error instanceof AuthError) {
+      return NextResponse.json({ error: error.message }, { status: error.status })
+    }
     console.error('Error fetching products:', error)
     return NextResponse.json(
       { error: 'Failed to fetch products', details: error.message },
@@ -106,6 +111,7 @@ export async function GET(request) {
 // POST /api/products - Create a new product
 export async function POST(request) {
   try {
+    await requireAdmin()
     const body = await request.json()
 
     // Validate required fields
@@ -164,6 +170,9 @@ export async function POST(request) {
       product: result.rows[0],
     })
   } catch (error) {
+    if (error instanceof AuthError) {
+      return NextResponse.json({ error: error.message }, { status: error.status })
+    }
     console.error('Error creating product:', error)
     return NextResponse.json(
       { error: 'Failed to create product', details: error.message },

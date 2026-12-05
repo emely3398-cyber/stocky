@@ -1,9 +1,11 @@
 import { NextResponse } from 'next/server'
 import { query } from '@/lib/db'
+import { AuthError, requireAdmin, requireUser } from '@/lib/auth'
 
 // GET /api/settings - Get business settings
 export async function GET() {
   try {
+    await requireUser()
     const result = await query('SELECT * FROM settings LIMIT 1')
     
     // If no settings exist, return default
@@ -30,6 +32,9 @@ export async function GET() {
       weeklySummary: row.weekly_summary,
     })
   } catch (error) {
+    if (error instanceof AuthError) {
+      return NextResponse.json({ error: error.message }, { status: error.status })
+    }
     console.error('Error fetching settings:', error)
     return NextResponse.json(
       { error: 'Failed to fetch settings', details: error.message },
@@ -41,6 +46,7 @@ export async function GET() {
 // PUT /api/settings - Update business settings
 export async function PUT(request) {
   try {
+    await requireAdmin()
     const body = await request.json()
 
     // Validate required fields
@@ -89,6 +95,9 @@ export async function PUT(request) {
       },
     })
   } catch (error) {
+    if (error instanceof AuthError) {
+      return NextResponse.json({ error: error.message }, { status: error.status })
+    }
     console.error('Error updating settings:', error)
     return NextResponse.json(
       { error: 'Failed to update settings', details: error.message },

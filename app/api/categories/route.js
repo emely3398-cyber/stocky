@@ -1,12 +1,17 @@
 import { NextResponse } from 'next/server'
 import { query } from '@/lib/db'
+import { AuthError, requireAdmin, requireUser } from '@/lib/auth'
 
 // GET /api/categories - List all categories
 export async function GET() {
   try {
+    await requireUser()
     const result = await query('SELECT * FROM categories ORDER BY name ASC')
     return NextResponse.json(result.rows)
   } catch (error) {
+    if (error instanceof AuthError) {
+      return NextResponse.json({ error: error.message }, { status: error.status })
+    }
     console.error('Error fetching categories:', error)
     return NextResponse.json(
       { error: 'Failed to fetch categories', details: error.message },
@@ -18,6 +23,7 @@ export async function GET() {
 // POST /api/categories - Create a new category
 export async function POST(request) {
   try {
+    await requireAdmin()
     const body = await request.json()
 
     const name = typeof body.name === 'string' ? body.name.trim() : ''
@@ -48,6 +54,9 @@ export async function POST(request) {
       category: result.rows[0],
     })
   } catch (error) {
+    if (error instanceof AuthError) {
+      return NextResponse.json({ error: error.message }, { status: error.status })
+    }
     console.error('Error creating category:', error)
     return NextResponse.json(
       { error: 'Failed to create category', details: error.message },

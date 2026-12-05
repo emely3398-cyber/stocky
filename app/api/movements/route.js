@@ -1,9 +1,11 @@
 import { NextResponse } from 'next/server'
 import { query, getClient } from '@/lib/db'
+import { AuthError, requireUser } from '@/lib/auth'
 
 // GET /api/movements - List all movements
 export async function GET(request) {
   try {
+    await requireUser()
     const { searchParams } = new URL(request.url)
     const type = searchParams.get('type')
     const productId = searchParams.get('productId')
@@ -90,6 +92,9 @@ export async function GET(request) {
       },
     })
   } catch (error) {
+    if (error instanceof AuthError) {
+      return NextResponse.json({ error: error.message }, { status: error.status })
+    }
     console.error('Error fetching movements:', error)
     return NextResponse.json(
       { error: 'Failed to fetch movements', details: error.message },
@@ -101,6 +106,7 @@ export async function GET(request) {
 // POST /api/movements - Register a movement
 export async function POST(request) {
   try {
+    const user = await requireUser()
     const body = await request.json()
 
     // Validate required fields
@@ -172,7 +178,7 @@ export async function POST(request) {
           body.reason || (body.type === 'in' ? 'Entrada' : 'Otro motivo'),
           body.supplier || null,
           body.reference || null,
-          body.responsible || null,
+          String(user.name || '').slice(0, 100),
           body.notes || null,
           currentStock,
           newStock,
@@ -194,6 +200,9 @@ export async function POST(request) {
       client.release()
     }
   } catch (error) {
+    if (error instanceof AuthError) {
+      return NextResponse.json({ error: error.message }, { status: error.status })
+    }
     console.error('Error registering movement:', error)
     const status = error.status || 500
     return NextResponse.json(

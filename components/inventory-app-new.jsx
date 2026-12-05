@@ -1,20 +1,34 @@
 'use client'
 
 import { useMemo, useState, useEffect } from 'react'
-import { Bell, Boxes, ChartNoAxesColumn, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, ClipboardList, Command, LayoutDashboard, Menu, MoreHorizontal, Package, Plus, Search, Settings, SlidersHorizontal, Tag, TrendingUp, X, ArrowDownRight, ArrowUpRight, AlertTriangle, Pencil, Trash2, Laptop, Headphones, Mouse, Keyboard, Monitor, Cable, PackageOpen, Check } from 'lucide-react'
+import { Bell, Boxes, ChartNoAxesColumn, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, ClipboardList, Command, LayoutDashboard, Menu, MoreHorizontal, Package, Plus, Search, Settings, SlidersHorizontal, Tag, TrendingUp, X, ArrowDownRight, ArrowUpRight, AlertTriangle, Pencil, Trash2, Laptop, Headphones, Mouse, Keyboard, Monitor, Cable, PackageOpen, Check, LogOut, UserCog } from 'lucide-react'
 import { CategoriesSection, ReportsSection, SettingsSection } from './inventory-sections'
 import { InventoryMovements, MovementDialog } from './inventory-movements'
+import { UsersSection } from './users-section'
 import { api } from '@/lib/api-client'
 
 // Navigation items
-const navItems = [
+const baseNavItems = [
   ['Dashboard', LayoutDashboard],
   ['Productos', Package],
   ['Categorías', Tag],
   ['Inventario', Boxes],
   ['Reportes', ChartNoAxesColumn],
-  ['Configuración', Settings]
 ]
+const adminNavItems = [
+  ['Usuarios', UserCog],
+  ['Configuración', Settings],
+]
+
+const roleLabel = (role) => (role === 'admin' ? 'Administrador' : 'Empleado')
+const initialsFor = (name) =>
+  String(name || '')
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0] || '')
+    .join('')
+    .toUpperCase()
 
 // Currency formatter
 const money = (value) => new Intl.NumberFormat('es-GT', { style: 'currency', currency: 'GTQ' }).format(Number(value) || 0)
@@ -67,7 +81,7 @@ function ProductIcon({ product }) {
 }
 
 // Sidebar component
-function Sidebar({ active, onNavigate, open, onClose, productCount }) {
+function Sidebar({ active, onNavigate, open, onClose, productCount, navItems, user, onLogout }) {
   return (
     <>
       <button 
@@ -117,12 +131,20 @@ function Sidebar({ active, onNavigate, open, onClose, productCount }) {
             <ChevronRight size={15}/>
           </div>
           <div className="profile">
-            <div className="avatar">MG</div>
+            <div className={`avatar role-${user?.role || 'employee'}`}>{initialsFor(user?.name)}</div>
             <div className="profile-copy">
-              <strong>María García</strong>
-              <small>Administradora</small>
+              <strong>{user?.name || 'Usuario'}</strong>
+              <small>{roleLabel(user?.role)}</small>
             </div>
-            <MoreHorizontal size={18}/>
+            <button
+              type="button"
+              className="profile-logout"
+              onClick={onLogout}
+              aria-label="Cerrar sesión"
+              title="Cerrar sesión"
+            >
+              <LogOut size={17}/>
+            </button>
           </div>
         </div>
       </aside>
@@ -331,7 +353,7 @@ function ProductModal({ product, onClose, onSave, defaultMinimum, categories }) 
 }
 
 // Product table component
-function ProductTable({ products, onEdit, onDelete, onAdjust }) {
+function ProductTable({ products, onEdit, onDelete, onAdjust, canManage }) {
   return (
     <div className="table-wrap">
       <table>
@@ -384,18 +406,24 @@ function ProductTable({ products, onEdit, onDelete, onAdjust }) {
               </td>
               <td>
                 <div className="row-actions">
-                  <button 
-                    aria-label={`Editar ${product.name}`} 
-                    onClick={() => onEdit(product)}
-                  >
-                    <Pencil size={15}/>
-                  </button>
-                  <button 
-                    aria-label={`Eliminar ${product.name}`} 
-                    onClick={() => onDelete(product)}
-                  >
-                    <Trash2 size={15}/>
-                  </button>
+                  {canManage ? (
+                    <>
+                      <button 
+                        aria-label={`Editar ${product.name}`} 
+                        onClick={() => onEdit(product)}
+                      >
+                        <Pencil size={15}/>
+                      </button>
+                      <button 
+                        aria-label={`Eliminar ${product.name}`} 
+                        onClick={() => onDelete(product)}
+                      >
+                        <Trash2 size={15}/>
+                      </button>
+                    </>
+                  ) : (
+                    <span className="row-readonly">Solo lectura</span>
+                  )}
                 </div>
               </td>
             </tr>
@@ -414,7 +442,12 @@ function ProductTable({ products, onEdit, onDelete, onAdjust }) {
 }
 
 // Main application component
-export default function InventoryApp() {
+export default function InventoryApp({ user }) {
+  const isAdmin = user?.role === 'admin'
+  const navItems = useMemo(
+    () => (isAdmin ? [...baseNavItems, ...adminNavItems] : baseNavItems),
+    [isAdmin]
+  )
   const [products, setProducts] = useState([])
   const [movements, setMovements] = useState([])
   const [categories, setCategories] = useState([])
@@ -439,6 +472,12 @@ export default function InventoryApp() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
 
+  useEffect(() => {
+    if (!isAdmin && active === 'Configuración') {
+      setActive('Dashboard')
+    }
+  }, [isAdmin, active])
+
   // Load initial data from API
   useEffect(() => {
     const loadData = async () => {
@@ -462,8 +501,8 @@ export default function InventoryApp() {
         let categoryList = uniqueCategories(storedCategories)
 
         // A brand-new database has no categories yet, so seed the original
-        // defaults once to keep the product form usable.
-        if (categoryList.length === 0 && productList.length === 0) {
+        // defaults once (admin only) to keep the product form usable.
+        if (isAdmin && categoryList.length === 0 && productList.length === 0) {
           const seeded = await Promise.allSettled(
             FALLBACK_CATEGORIES.map((name) => api.categories.create(name))
           )
@@ -483,7 +522,7 @@ export default function InventoryApp() {
               (category) => category.name.toLowerCase() === productCategory.name.toLowerCase()
             )
         )
-        if (missingCategories.length > 0) {
+        if (isAdmin && missingCategories.length > 0) {
           const created = await Promise.allSettled(
             missingCategories.map((category) => api.categories.create(category.name))
           )
@@ -508,6 +547,10 @@ export default function InventoryApp() {
         setLoading(false)
       } catch (err) {
         console.error('Error loading data:', err)
+        if (err?.status === 401) {
+          window.location.href = '/login'
+          return
+        }
         setError('No se pudo cargar el inventario. Verifica la conexión con la base de datos.')
         setLoading(false)
       }
@@ -650,6 +693,15 @@ export default function InventoryApp() {
     color: categoryColors[index % categoryColors.length]
   }))
 
+  async function handleLogout() {
+    try {
+      await api.auth.logout()
+    } catch (logoutError) {
+      console.error('Error logging out:', logoutError)
+    }
+    window.location.href = '/login'
+  }
+
   const onProducts = active === 'Productos'
 
   if (loading) {
@@ -680,6 +732,9 @@ export default function InventoryApp() {
         open={mobileOpen} 
         onClose={() => setMobileOpen(false)} 
         productCount={products.length} 
+        navItems={navItems}
+        user={user}
+        onLogout={handleLogout}
       />
       <main className="main-area">
         <header className="topbar">
@@ -702,7 +757,9 @@ export default function InventoryApp() {
             <button className="icon-button notification" aria-label="Notificaciones">
               <Bell size={18}/><i/>
             </button>
-            <div className="top-avatar">MG</div>
+            <div className={`top-avatar role-${user?.role || 'employee'}`} title={`${user?.name || 'Usuario'} · ${roleLabel(user?.role)}`}>
+              {initialsFor(user?.name)}
+            </div>
           </div>
         </header>
 
@@ -710,13 +767,13 @@ export default function InventoryApp() {
           <div className="page-heading">
             <div>
               <span className="eyebrow">
-                {active === 'Dashboard' ? <>CONTROL DE INVENTARIO <span className="eyebrow-dot">·</span> VISTA GENERAL</> : active === 'Categorías' ? <>GESTIÓN DEL CATÁLOGO <span className="eyebrow-dot">·</span> CLASIFICACIÓN</> : active === 'Reportes' ? <>ANÁLISIS <span className="eyebrow-dot">·</span> INVENTARIO ACTUAL</> : active === 'Configuración' ? <>PREFERENCIAS <span className="eyebrow-dot">·</span> ESPACIO DE TRABAJO</> : active === 'Inventario' ? <>INVENTARIO <span className="eyebrow-dot">·</span> MOVIMIENTOS</> : <>CONTROL DE INVENTARIO <span className="eyebrow-dot">·</span> CATÁLOGO</>}
+                {active === 'Dashboard' ? <>CONTROL DE INVENTARIO <span className="eyebrow-dot">·</span> VISTA GENERAL</> : active === 'Categorías' ? <>GESTIÓN DEL CATÁLOGO <span className="eyebrow-dot">·</span> CLASIFICACIÓN</> : active === 'Reportes' ? <>ANÁLISIS <span className="eyebrow-dot">·</span> INVENTARIO ACTUAL</> : active === 'Usuarios' ? <>SEGURIDAD <span className="eyebrow-dot">·</span> USUARIOS Y ROLES</> : active === 'Configuración' ? <>PREFERENCIAS <span className="eyebrow-dot">·</span> ESPACIO DE TRABAJO</> : active === 'Inventario' ? <>INVENTARIO <span className="eyebrow-dot">·</span> MOVIMIENTOS</> : <>CONTROL DE INVENTARIO <span className="eyebrow-dot">·</span> CATÁLOGO</>}
               </span>
               <h1>
-                {active === 'Dashboard' ? 'Dashboard Overview' : active === 'Reportes' ? 'Reportes de inventario' : active === 'Configuración' ? 'Configuración del negocio' : active}
+                {active === 'Dashboard' ? 'Dashboard Overview' : active === 'Reportes' ? 'Reportes de inventario' : active === 'Usuarios' ? 'Usuarios y roles' : active === 'Configuración' ? 'Configuración del negocio' : active}
               </h1>
               <p>
-                {active === 'Dashboard' ? 'Aquí tienes un resumen de lo que sucede en tu inventario hoy.' : active === 'Categorías' ? 'Organiza los productos y consulta el valor de cada grupo.' : active === 'Reportes' ? 'Analiza niveles, existencias y valor del inventario actual.' : active === 'Configuración' ? 'Ajusta la información del negocio y las alertas de inventario.' : active === 'Inventario' ? 'Registra entradas, salidas y consulta el ...' : 'Administra el catálogo de productos.'}
+                {active === 'Dashboard' ? 'Aquí tienes un resumen de lo que sucede en tu inventario hoy.' : active === 'Categorías' ? 'Organiza los productos y consulta el valor de cada grupo.' : active === 'Reportes' ? 'Analiza niveles, existencias y valor del inventario actual.' : active === 'Usuarios' ? 'Administra las cuentas y permisos del sistema.' : active === 'Configuración' ? 'Ajusta la información del negocio y las alertas de inventario.' : active === 'Inventario' ? 'Registra entradas, salidas y consulta el ...' : 'Administra el catálogo de productos.'}
               </p>
             </div>
           </div>
@@ -774,6 +831,7 @@ export default function InventoryApp() {
               movements={movements} 
               units={units} 
               onRegister={registerMovement}
+              currentUserName={user?.name}
             />
           ) : onProducts && (
             <section className="panel products-panel">
@@ -833,6 +891,7 @@ export default function InventoryApp() {
                 onEdit={product => setModal(product)} 
                 onDelete={removeProduct} 
                 onAdjust={adjustStock}
+                canManage={isAdmin}
               />
 
               <div className="table-footer">
@@ -864,6 +923,7 @@ export default function InventoryApp() {
             <CategoriesSection 
               categories={categoryNames} 
               products={products} 
+              canManage={isAdmin}
               onOpenCategory={(categoryName) => {
                 setCategory(categoryName)
                 setPage(1)
@@ -894,7 +954,11 @@ export default function InventoryApp() {
             />
           )}
 
-          {active === 'Configuración' && (
+          {active === 'Usuarios' && isAdmin && (
+            <UsersSection currentUser={user} />
+          )}
+
+          {active === 'Configuración' && isAdmin && (
             <SettingsSection 
               settings={settings} 
               onSettingsChange={setSettings} 
@@ -902,7 +966,7 @@ export default function InventoryApp() {
             />
           )}
 
-          {active === 'Productos' && (
+          {active === 'Productos' && isAdmin && (
             <div className="panel products-intro">
               <h2>Catálogo de productos</h2>
               <p>Administra el catálogo y controla tus existencias.</p>
